@@ -1,0 +1,177 @@
+#Testing Occular pipeline
+library(dplyr)
+library(purrr)
+library(readr)
+library(readxl)
+library(writexl)
+library(tools)
+library(tidyr)
+library(stringr)
+library(pheatmap)
+library(viridis)
+library(janitor)
+
+##########################################################
+# STEP 1
+##########################################################
+# Read all the excel or csv files from a folder
+# Rename columns
+# Function to rename columns, apply Filter log2FC>=1 and -1 and pvalue<=0.05
+# Apply the function to all files and stack them together
+# write the stacked files into a single excel file
+##########################################################
+
+input_folder <- "P:/_DSD/Molecular_Diagnostics/8 Personnel/Suma Ravulapalli/1. Data Analysis/3. Occular/Occular Analysis 12012026/Occular Pipeline Testing/Burke/BL5"
+output_file  <- "merged_filtered_results.xlsx"
+#List all .csv, .xlsx, and .xls files
+file_list <- list.files(
+  path = input_folder,
+  pattern = "^[^~].*\\.(csv|xlsx|xls)$",
+  full.names = TRUE,
+  ignore.case = TRUE
+)
+process_file <- function(file_path) {
+  ext <- tolower(file_ext(file_path))
+  
+  # Read based on file extension
+  df <- if (ext == "csv") {
+    read_csv(file_path, show_col_types = FALSE)
+  } else {
+    read_excel(file_path)
+  }
+   df %>%
+    # Rename column: syntax is new_name = old_name
+    rename(log2FC = `Log₂ fold change`,pvalue=`FDR p-value`,Genes=`Name`) %>%
+    
+        filter(
+      (log2FC >= 1 | log2FC <= -1),
+      pvalue <= 0.05
+    ) %>%
+    
+    # Optional: track which file each row came from
+    mutate(source_file = basename(file_path))
+}
+merged_data <- file_list %>%
+  map(process_file) %>%
+  list_rbind()
+write_xlsx(merged_data, path = output_file)
+
+##########################################################
+# STEP 2
+##########################################################
+# Count the number of occurrences of each gene
+# Filter out the Shared genes that have occurred at all TPs
+# output to a separate file
+##########################################################
+
+df <- read_excel("merged_filtered_results.xlsx")
+counts <- df %>%
+count(Genes, sort = TRUE, name = "Occurrences")
+print(counts)
+write_xlsx(counts, "element_counts.xlsx")
+data <- read_excel("element_counts.xlsx")
+filtered_data <- data %>%
+  select(Genes,Occurrences) %>%
+  filter(Occurrences >= max(Occurrences, na.rm = TRUE))
+write_xlsx(filtered_data, "output_file.xlsx")
+
+
+###########################################################
+# STEP 3
+###########################################################
+# Extract the shared genes from master spreadsheet for expressions
+###########################################################
+result <- read_excel("merged_filtered_results.xlsx")
+# read the Shared gene lists file
+geneset <- read_excel("output_file.xlsx")
+
+# read one specific list from the gene lists file
+ListA <- geneset$Genes
+#subsetting
+ResultListA <- result[(result$Genes) %in% ListA, ]
+#output file
+write.csv(ResultListA, 'SharedGenes_WithExpressions.csv')
+
+############################################################
+# STEP4
+###########################################################
+#Subset selective columns from the shared genes dataset
+##########################################################
+
+df <- read.csv("SharedGenes_WithExpressions.csv")
+subset_df <- df %>%
+  select(Genes,log2FC, pvalue, source_file)
+write.csv(subset_df, "Plots_file.csv")
+
+
+######################################################
+# STEP 5
+#######################################################
+# clean the source column from plots file
+######################################################
+df <- read.csv("Plots_file.csv")
+
+# 2. Extract the number after "D" and convert it to numeric
+df <- df %>%
+  mutate(
+    Day = as.numeric(str_extract(source_file, "(?<=D)\\d+"))
+  )
+subset_df <- df %>%
+  select(Genes,log2FC, pvalue, Day)
+write.csv(subset_df, "Plots_file.csv")
+
+
+result <- df %>%
+  # Remove "gene:" prefix (case-insensitive) and trim extra whitespace
+  mutate(
+    #Genes = str_remove(Genes, regex("^gene:\\s*", ignore_case = TRUE)),
+    #Genes = str_trim(Genes),
+    Day = as.numeric(Day) # Ensures numeric sorting (e.g., Day 2 before Day 10)
+  ) %>%
+  # Keep unique Gene + Day pairs (averages log2fc if exact duplicates exist)
+  group_by(Genes, Day) %>%
+  summarise(log2FC = mean(log2FC, na.rm = TRUE), .groups = "drop") %>%
+  # Sort by Day in ascending order so pivoted columns appear in order
+  arrange(Day) %>%
+  # Arrange Days side-by-side and add the "D_" prefix to column names
+  pivot_wider(
+    names_from = Day,
+    values_from = log2FC,
+    names_prefix = "D"
+  ) %>%
+  # Optional: Sort the final rows alphabetically by Gene
+  arrange(Genes)
+
+# 3. View or export the result
+print(result)
+ write.csv(result, "reshaped_genes.csv", row.names = FALSE)
+df <- read.csv("reshaped_genes.csv")
+
+# 2. Convert to a numeric matrix with row names
+mat <- as.matrix(df[, -1])
+rownames(mat) <- df[[1]]
+
+# Optional: Remove rows with NA values to prevent clustering errors
+mat <- na.omit(mat)
+
+# 3. Generate the heatmap
+pheatmap(
+  mat,
+  # Use a sequential palette (e.g., viridis, magama, or custom blues)
+  #color = viridis(100), 
+  # Alternatively, use a single-hue gradient:
+  # color = colorRampPalette(c("#08306B", "#4292C6", "#F7FBFF"))(100),
+  color = colorRampPalette(c("navy", "white", "firebrick3"))(50),
+  
+  scale = "row",          # Keep raw negative values (change to "row" for z-scores)
+  cluster_rows = TRUE,     # Set to FALSE to keep original Excel row order
+  cluster_cols = FALSE,     # Set to FALSE to keep original Excel column order
+  display_numbers = FALSE, # Set to TRUE to print exact values inside cells
+  main = "Shared Genes In Group1"
+)
+
+
+
+
+
+
