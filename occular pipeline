@@ -41,7 +41,7 @@ process_file <- function(file_path) {
   }
    df %>%
     # Rename column: syntax is new_name = old_name
-    rename(log2FC = `Log₂ fold change`,pvalue=`FDR p-value`,Genes=`Name`) %>%
+    #rename(log2FC = `Log₂ fold change`,pvalue=`FDR p-value`,Genes=`Name`) %>%
     
         filter(
       (log2FC >= 1 | log2FC <= -1),
